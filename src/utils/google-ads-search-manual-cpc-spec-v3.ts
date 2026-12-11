@@ -323,7 +323,8 @@ export function validateAndNormalizeCampaign(c: CampaignSpec, ctx: Ctx): Campaig
     'CampaignError.INVALID_START_DATE_TIME', 'failed'));
   return {
     ...c, name, status: 'PAUSED', advertisingChannelType: 'SEARCH',
-    manualCpc: { enhancedCpcEnabled: false },
+    manualCpc: {},
+    containsEuPoliticalAdvertising: 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING',
     networkSettings: fixed,
   };
 }
@@ -514,7 +515,7 @@ export function runPreflight(spec: GoogleAdsGenerationSpec, cfg: SpecConfig = DE
       const r = validateAndNormalizeRSA(ad, ctx);
       if (r.omitted) omittedItems.push(r.omitted); else ads.push(r.ad!);
     }
-    if (!keywords.length || !ads.length) {  // ad group inviable -> omitido (contenido)
+    if (!keywords.some(k => !k.negative) || !ads.length) {  // ad group inviable -> omitido (contenido)
       omittedItems.push({ kind: 'adGroup', ref: ag.name, reason: 'sin keywords o sin ads tras preflight', errorCode: 'PLATFORM_INVARIANT' });
       continue;
     }
@@ -566,8 +567,7 @@ export function buildPublishPlan(spec: GoogleAdsGenerationSpec, loginCustomerId?
   };
 
   // Budget y campaign con IDs temporales (referenciados por todo lo demás)
-  const budgetRn = spec.budget.explicitlyShared && spec.budget.name
-    ? `customers/${cid}/campaignBudgets/${nextTempId - 1}` : temp('campaignBudgets');
+  const budgetRn = temp('campaignBudgets');
   tempIds['budget'] = budgetRn;
   const campaignRn = temp('campaigns');
   tempIds['campaign'] = campaignRn;
@@ -599,7 +599,7 @@ export function buildPublishPlan(spec: GoogleAdsGenerationSpec, loginCustomerId?
       targetContentNetwork: spec.campaign.networkSettings.target_content_network,
       targetPartnerSearchNetwork: false,
     },
-    geoTargetTypeSetting: { positiveGeoTargetType: 'PRESENCE_OR_INTEREST', negativeGeoTargetType: 'PRESENCE' },
+    geoTargetTypeSetting: { positiveGeoTargetType: spec.campaign.geoTargetTypeSetting?.positive ?? 'PRESENCE', negativeGeoTargetType: 'PRESENCE' },
   };
   if (spec.campaign.startDateTime) campaignOp.startDateTime = spec.campaign.startDateTime;
   if (spec.campaign.endDateTime) campaignOp.endDateTime = spec.campaign.endDateTime;
@@ -612,6 +612,13 @@ export function buildPublishPlan(spec: GoogleAdsGenerationSpec, loginCustomerId?
     criterionOps.push({ create: {
       campaign: campaignRn, negative: loc.negative,
       location: { geoTargetConstant: loc.geoTargetConstantResourceName } } });
+  }
+  for (const raw of new Set(spec.targeting.campaignNegativeKeywords)) {
+    let text = raw.trim().replace(/^-\s*/, '');
+    const matchType = text.startsWith('[') && text.endsWith(']') ? 'EXACT' :
+      text.startsWith('"') && text.endsWith('"') ? 'PHRASE' : 'BROAD';
+    if (matchType !== 'BROAD') text = text.slice(1, -1).trim();
+    if (text) criterionOps.push({ create: { campaign: campaignRn, negative: true, keyword: { text, matchType } } });
   }
   // NOTA: NO se emite CampaignCriterion.language en Search (ContextError desde sept-2026).
   batches.push({ service: 'CampaignCriterionService',
@@ -634,7 +641,7 @@ export function buildPublishPlan(spec: GoogleAdsGenerationSpec, loginCustomerId?
       const kwOp: Record<string, unknown> = { create: {
         adGroup: adGroupRn, status: k.status, negative: k.negative,
         keyword: { text: k.text, matchType: k.matchType } } };
-      if (k.cpcBidMicros !== undefined) (kwOp.create as any).cpcBidMicros = String(k.cpcBidMicros);
+      if (!k.negative && k.cpcBidMicros !== undefined) (kwOp.create as any).cpcBidMicros = String(k.cpcBidMicros);
       adGroupCriterionOps.push(kwOp);
     }
     for (const ad of g.ads) {
@@ -671,12 +678,12 @@ export function buildPublishPlan(spec: GoogleAdsGenerationSpec, loginCustomerId?
       tempIds[`asset:${a.type}`] = assetRn;
       const create: Record<string, unknown> = { resourceName: assetRn };
       switch (a.type) {
-        case 'SITELINK': create.sitelinkAsset = { linkText: a.linkText, finalUrls: [a.finalUrl],
+        case 'SITELINK': create.finalUrls = [a.finalUrl]; create.sitelinkAsset = { linkText: a.linkText,
           ...(a.descriptionLine1 ? { description1: a.descriptionLine1 } : {}),
           ...(a.descriptionLine2 ? { description2: a.descriptionLine2 } : {}) }; break;
         case 'CALLOUT': create.calloutAsset = { calloutText: a.text }; break;
         case 'STRUCTURED_SNIPPET': create.structuredSnippetAsset = { header: a.header, values: a.values }; break;
-        case 'CALL': create.callAsset = { countryCode: a.countryCode, phone: a.phone }; break;
+        case 'CALL': create.callAsset = { countryCode: a.countryCode, phoneNumber: a.phone }; break;
         case 'PROMOTION': create.promotionAsset = { promotionText: a.promotionText }; break;
       }
       assetOps.push({ create });
