@@ -1564,6 +1564,9 @@ app.post("/api/google-ads/publish", async (req, res) => {
     // 0. Spec v3 como única fuente: currency real -> cfg -> bridge -> preflight.
     // Nada se muta antes de que runPreflight declare publishable.
     const currencyLookup = await fetchAccountCurrencyCode(cleanCustomerId, headers);
+    if (currencyLookup.viaFallback) {
+      return res.status(422).json({ success: false, error: "No se pudo verificar la moneda real de la cuenta de Google Ads. No se publicó nada." });
+    }
     const currencyCode = currencyLookup.currencyCode;
     const unitMicros = resolveBillableUnitMicros(currencyCode);
     const preflightNotes: Array<{ area: string; field: string; before: string; after: string; reason: string }> = [];
@@ -1580,6 +1583,30 @@ app.post("/api/google-ads/publish", async (req, res) => {
       ...DEFAULT_SPEC_CONFIG,
       money: { billableUnitMicros: unitMicros, defaultAdGroupBidMicros: unitMicros },
     };
+    // Resolve target names against Google's own catalogue. Never silently target the world.
+    const targetNames: string[] = [...new Set<string>((Array.isArray(campaignData.settings?.targetLocations)
+      ? campaignData.settings.targetLocations : []).map((v: unknown) => String(v).trim()).filter(Boolean))];
+    if (!targetNames.length) return res.status(422).json({ success: false, error: "Faltan ubicaciones objetivo. No se publicó nada." });
+    const resolvedLocations: Array<{geoTargetConstantResourceName: string; negative: boolean}> = [];
+    for (const name of targetNames) {
+      const r = await fetch(`https://googleads.googleapis.com/${GOOGLE_ADS_API_VERSION}/geoTargetConstants:suggest`, {
+        method: "POST", headers, body: JSON.stringify({ locale: "es", locationNames: { names: [name] } }),
+      });
+      const lookup = await safeGoogleAdsJson(r);
+      const normalize = (v: unknown) => String(v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+      const wanted = normalize(name);
+      const matches = (lookup.data?.geoTargetConstantSuggestions || [])
+        .map((s: any) => s.geoTargetConstant)
+        .filter((g: any) => g?.status === "ENABLED" &&
+          [g.name, g.canonicalName].some(v => normalize(v) === wanted));
+      const ids = [...new Set<string>(matches.map((g: any) => String(g.resourceName)).filter((v: string) => /^geoTargetConstants\/\d+$/.test(v)))];
+      if (!lookup.ok || ids.length !== 1) {
+        return res.status(422).json({ success: false, error: `Ubicación no resuelta de forma inequívoca: ${name}. Selecciona el nombre oficial de Google Ads.`, googleError: lookup.data?.error || null });
+      }
+      if (!resolvedLocations.some(x => x.geoTargetConstantResourceName === ids[0]))
+        resolvedLocations.push({ geoTargetConstantResourceName: ids[0], negative: false });
+    }
+    campaignData = { ...campaignData, settings: { ...campaignData.settings, resolvedLocations } };
     const genSpec = toGenerationSpec(campaignData, {
       customerId: cleanCustomerId,
       currencyCode,
@@ -1674,6 +1701,11 @@ app.post("/api/google-ads/publish", async (req, res) => {
       });
     }
 
+    const substantiveOmissions = pre.omittedItems.filter(o => o.errorCode !== "DistinctError.DUPLICATE_ELEMENT");
+    if (substantiveOmissions.length) {
+      return res.status(422).json({ success: false, partialSuccess: false, publishable: false,
+        error: "La campaña contiene elementos incompatibles. Corrígelos antes de publicar.", correctionsApplied, omittedItems, stages: [] });
+    }
     const bulk = toBulkMutateRequest(pre.plan);
     // validateOnly: SOLO flag de prueba/debug (?validateOnly=true). Respuesta
     // DEBUG separada; jamás mezclada con la forma normal de publish.
@@ -1685,7 +1717,7 @@ app.post("/api/google-ads/publish", async (req, res) => {
         mutateOperations: bulk.mutateOperations,
         partialFailure: false,
       };
-      if (validateOnly) body.validate_only = true;
+      if (validateOnly) body.validateOnly = true;
       const r = await fetch(`https://googleads.googleapis.com${bulk.restPath}`, {
         method: "POST",
         headers,
@@ -1710,7 +1742,14 @@ app.post("/api/google-ads/publish", async (req, res) => {
     // (Mutates secuenciales budget/campaign reemplazados por el bulk único más abajo)
 
     // Ejecución bulk única (reemplaza etapas secuenciales 1-6)
-    const { ok: bulkOk, status: bulkStatus, data: bulkData } = await postBulk(isValidateOnly);
+    const validation = await postBulk(true);
+    if (!isValidateOnly && !validation.ok) {
+      return res.status(422).json({ success: false, partialSuccess: false, publishable: false,
+        error: gadsErrorMsg(validation.data, "Google Ads rechazó la validación previa; no se publicó nada."),
+        googleError: validation.data?.error || null, requestId: gadsRequestId(validation.data),
+        correctionsApplied, omittedItems, stages: [] });
+    }
+    const { ok: bulkOk, status: bulkStatus, data: bulkData } = isValidateOnly ? validation : await postBulk(false);
     const bulkRequestId = gadsRequestId(bulkData);
     console.log("[Google Ads] bulk mutate:", JSON.stringify({ ops: bulk.mutateOperations.length, ok: bulkOk, status: bulkStatus }));
 
@@ -1741,11 +1780,8 @@ app.post("/api/google-ads/publish", async (req, res) => {
       responses.forEach((r: any, i: number) => {
         const st = stageOfOp(i);
         createdByStage[st] = (createdByStage[st] || 0) + 1;
-        const rn =
-          r?.resourceName ||
-          Object.values(r || {}).find(
-            (v) => typeof v === "string" && String(v).startsWith("customers/")
-          );
+        const rn = r?.resourceName || Object.values(r || {}).map((v: any) => v?.resourceName)
+          .find((v: any) => typeof v === "string" && v.startsWith("customers/"));
         if (rn) {
           (resourcesByStage[st] = resourcesByStage[st] || []).push(String(rn));
         }
@@ -1758,6 +1794,13 @@ app.post("/api/google-ads/publish", async (req, res) => {
       const campaignId = campaignRn.split("/").pop() || "";
       const budgetRn = (resourcesByStage["budget"] || [])[0] || "";
       const campaignName = pre.normalizedSpec.campaign.name;
+      const verifiedResponse = responses.length === bulk.mutateOperations.length && Boolean(campaignId) &&
+        LOGICAL_ORDER.every(st => (resourcesByStage[st] || []).length === opCountOf(st));
+      if (!verifiedResponse) return res.status(502).json({
+        success: false, partialSuccess: true, verificationPending: true, campaignId,
+        error: "Google respondió OK, pero no confirmó todos los recursos. Revisa la cuenta antes de reintentar.",
+        stages, correctionsApplied, omittedItems
+      });
       return res.json({
         success: true,
         partialSuccess: false,
