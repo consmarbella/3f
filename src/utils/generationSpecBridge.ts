@@ -31,7 +31,10 @@ export function toGenerationSpec(campaignData: any, opts: BridgeInput): GoogleAd
   const keywordsOf = (list: unknown, forceNegative: boolean): KeywordSpec[] => {
     const out: KeywordSpec[] = [];
     for (const raw of Array.isArray(list) ? list : []) {
-      const p = parseCriterion(raw);
+      const p = raw && typeof raw === "object"
+        ? { text: String((raw as any).text ?? "").trim(), matchType: String((raw as any).matchType ?? "").toUpperCase(), negative: Boolean((raw as any).negative) }
+        : parseCriterion(raw);
+      if (p && (!p.text || !["EXACT", "PHRASE", "BROAD"].includes(p.matchType))) continue;
       if (!p) continue;
       out.push({
         text: p.text,
@@ -63,12 +66,16 @@ export function toGenerationSpec(campaignData: any, opts: BridgeInput): GoogleAd
       },
     },
     // La plataforma no genera geo-RNs ni negativas de campaña: vacío explícito.
-    targeting: { locations: [], campaignNegativeKeywords: [] },
+    targeting: {
+      locations: Array.isArray(cd.settings?.resolvedLocations) ? cd.settings.resolvedLocations : [],
+      campaignNegativeKeywords: Array.isArray(cd.campaignNegativeKeywords)
+        ? cd.campaignNegativeKeywords.map((v: unknown) => String(v).trim()).filter(Boolean) : [],
+    },
     assets: [
       ...(Array.isArray(cd.sitelinks) ? cd.sitelinks : []).map((s: any): AssetSpec => ({
         type: "SITELINK",
         linkText: cleanText(s?.text, 25),
-        finalUrl: website,
+        finalUrl: String(s?.finalUrl || s?.url || website).trim(),
         descriptionLine1: cleanText(s?.description1, 35) || undefined,
         descriptionLine2: cleanText(s?.description2, 35) || undefined,
       })),
@@ -80,7 +87,7 @@ export function toGenerationSpec(campaignData: any, opts: BridgeInput): GoogleAd
     adGroups: groups.map((g: any, gi: number) => ({
       adGroup: {
         name: String(g?.name || `Grupo de Anuncios ${gi + 1}`),
-        status: "PAUSED" as const,
+        status: "ENABLED" as const,
         type: "SEARCH_STANDARD" as const,
         // Sin bid: preflight aplica default CONFIG (= 1 unidad facturable).
         ...(g?.defaultCpcBidMicros !== undefined ? { cpcBidMicros: Number(g.defaultCpcBidMicros) } : {}),
@@ -90,12 +97,12 @@ export function toGenerationSpec(campaignData: any, opts: BridgeInput): GoogleAd
         ...keywordsOf(g?.negatives, true),
       ],
       ads: (Array.isArray(g?.ads) ? g.ads : []).map((a: any) => ({
-        finalUrls: [website],
-        headlines: (Array.isArray(a?.headlines) ? a.headlines : []).map((h: any) => ({ text: String(h ?? "") })),
-        descriptions: (Array.isArray(a?.descriptions) ? a.descriptions : []).map((d: any) => ({ text: String(d ?? "") })),
+        finalUrls: Array.isArray(a?.finalUrls) && a.finalUrls.length ? a.finalUrls.map(String) : [String(a?.finalUrl || g?.finalUrl || website)],
+        headlines: (Array.isArray(a?.headlines) ? a.headlines : []).map((h: any) => ({ text: String(h?.text ?? h ?? "") })),
+        descriptions: (Array.isArray(a?.descriptions) ? a.descriptions : []).map((d: any) => ({ text: String(d?.text ?? d ?? "") })),
         ...(a?.path1 ? { path1: String(a.path1) } : {}),
         ...(a?.path2 ? { path2: String(a.path2) } : {}),
-        status: "PAUSED" as const,
+        status: "ENABLED" as const,
       })),
     })),
   };
