@@ -123,6 +123,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
   // Listen for OAuth popup completion message or code return
   useEffect(() => {
     const handleMessage = async (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
       if (event.data?.type === "GOOGLE_ADS_AUTH_SUCCESS") {
         if (event.data.sessionId) {
           try {
@@ -193,7 +194,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
         } catch {}
       }
 
-      const res = await fetch("/api/google-ads/session", {
+      const res = await fetch("/oauth/api/google-ads/session", {
         headers: getAuthHeaders(),
         credentials: "include",
       });
@@ -220,7 +221,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
   const fetchEnvStatus = async () => {
     setIsLoadingEnv(true);
     try {
-      const res = await fetch("/api/google-ads/env-status", {
+      const res = await fetch("/oauth/api/google-ads/env-status", {
         headers: getAuthHeaders(),
         credentials: "include",
       });
@@ -239,7 +240,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
     setIsLoadingAccounts(true);
     setAccountsError(null);
     try {
-      const res = await fetch("/api/google-ads/accounts", {
+      const res = await fetch("/oauth/api/google-ads/accounts", {
         headers: getAuthHeaders(),
         credentials: "include",
       });
@@ -273,11 +274,11 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
     // la URI registrada en Google Cloud Console. Se normaliza sin trailing slash.
     let uri: string;
     if (redirectOption === "vercel") {
-      uri = "https://3f-six.vercel.app/auth/callback";
+      uri = "https://www.3clicads.com/oauth/auth/callback";
     } else if (redirectOption === "custom" && customRedirectUri.trim()) {
       uri = customRedirectUri.trim();
     } else {
-      uri = `${window.location.origin}/auth/callback`;
+      uri = `${window.location.origin}/oauth/auth/callback`;
     }
     return uri.replace(/\/+$/, "");
   };
@@ -295,7 +296,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
     setManualExchangeError(null);
     try {
       const targetUri = getTargetRedirectUri();
-      const res = await fetch(`/api/google-oauth/start?json=true&redirect_uri=${encodeURIComponent(targetUri)}`);
+      const res = await fetch(`/oauth/api/google-oauth/start?json=true&redirect_uri=${encodeURIComponent(targetUri)}`);
       if (!res.ok) {
         const errData = await res.json();
         throw new Error(errData.error || "No se pudo iniciar el flujo de autenticación OAuth.");
@@ -337,7 +338,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
     setManualExchangeSuccess(null);
     try {
       const targetUri = overrideUri || getTargetRedirectUri();
-      const res = await fetch("/api/google-oauth/exchange-code", {
+      const res = await fetch("/oauth/api/google-oauth/exchange-code", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -377,7 +378,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
     setIsSavingDirectToken(true);
     setManualExchangeError(null);
     try {
-      const res = await fetch("/api/google-oauth/set-token", {
+      const res = await fetch("/oauth/api/google-oauth/set-token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -411,7 +412,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
 
   const handleDisconnect = async () => {
     try {
-      await fetch("/api/google-ads/disconnect", {
+      await fetch("/oauth/api/google-ads/disconnect", {
         method: "POST",
         headers: getAuthHeaders(),
         credentials: "include",
@@ -448,7 +449,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
     setPublishDetails(null);
 
     try {
-      const res = await fetch("/api/google-ads/publish", {
+      const res = await fetch("/oauth/api/google-ads/publish", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -694,7 +695,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
                             type="button"
                             onClick={() => {
                               setRedirectOption("app");
-                              copyToClipboard(`${window.location.origin}/auth/callback`);
+                              copyToClipboard(`${window.location.origin}/oauth/auth/callback`);
                             }}
                             className="w-full py-1.5 px-3 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg text-[11px] transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow"
                           >
@@ -732,7 +733,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
                             {redirectOption === "app" && <Check className="w-3.5 h-3.5 text-indigo-400" />}
                           </div>
                           <div className="text-[10px] text-slate-400 truncate mt-0.5 font-mono">
-                            {window.location.origin}/auth/callback
+                            {window.location.origin}/oauth/auth/callback
                           </div>
                         </button>
 
@@ -750,7 +751,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
                             {redirectOption === "vercel" && <Check className="w-3.5 h-3.5 text-indigo-400" />}
                           </div>
                           <div className="text-[10px] text-slate-400 truncate mt-0.5 font-mono">
-                            https://3f-six.vercel.app/auth/callback
+                            https://www.3clicads.com/oauth/auth/callback
                           </div>
                         </button>
 
