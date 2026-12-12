@@ -1,4 +1,5 @@
 import express from "express";
+import { randomUUID } from "node:crypto";
 import path from "path";
 import { fileURLToPath } from "url";
 import "dotenv/config";
@@ -26,6 +27,16 @@ const PORT = 3000;
 
 app.use(express.json({ limit: "10mb" }));
 app.use(cookieParser());
+// Accept the same API and callback routes when mounted beneath /oauth.
+// Strip only the known prefix; unrelated site paths remain untouched.
+app.use((req, _res, next) => {
+  if (/^\/oauth\/(api\/|auth\/callback(?:\/|\?|$))/.test(req.url)) {
+    req.url = req.url.slice("/oauth".length);
+  }
+  next();
+});
+const CANONICAL_APP_URL = "https://www.3clicads.com/oauth";
+const CANONICAL_REDIRECT_URI = CANONICAL_APP_URL + "/auth/callback";
 
 // In-Memory store for active authenticated Google Ads OAuth sessions
 interface GoogleAdsSession {
@@ -57,14 +68,7 @@ function getSessionFromRequest(req: express.Request): GoogleAdsSession | null {
   if (!sessionId && req.cookies && req.cookies.gads_session) {
     sessionId = req.cookies.gads_session;
   }
-  if (!sessionId) {
-    // If exactly 1 active session in memory, allow fallback for smooth single-user dev testing
-    if (gadsSessions.size === 1) {
-      const only = gadsSessions.values().next().value || null;
-      return only && isSessionScopeValid(only) ? only : null;
-    }
-    return null;
-  }
+  if (!sessionId) return null;
   const session = gadsSessions.get(sessionId) || null;
   if (session && !isSessionScopeValid(session)) {
     // Token viejo consintido sin scope adwords (el refresh nunca amplía scopes):
@@ -764,7 +768,7 @@ app.get("/api/google-ads/env-status", (req, res) => {
   const clientId = process.env.GOOGLE_ADS_CLIENT_ID || "";
   const clientSecret = process.env.GOOGLE_ADS_CLIENT_SECRET || "";
   const devToken = process.env.GOOGLE_ADS_DEVELOPER_TOKEN || "";
-  const redirectUri = process.env.GOOGLE_ADS_REDIRECT_URI || "https://3f-six.vercel.app/auth/callback";
+  const redirectUri = process.env.GOOGLE_ADS_REDIRECT_URI || CANONICAL_REDIRECT_URI;
   const loginCustomerId = process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID || "";
 
   const missingVariables: string[] = [];
@@ -832,7 +836,7 @@ app.get("/api/google-oauth/start", (req, res) => {
     // evitar redirect_uri_mismatch por typos en el frontend.
     const queryRedirectUri = (req.query.redirect_uri as string)?.trim() || "";
     const appUrlRedirect = process.env.APP_URL ? `${process.env.APP_URL.replace(/\/+$/, "")}/auth/callback` : null;
-    const envRedirect = (process.env.GOOGLE_ADS_REDIRECT_URI?.trim()) || "https://3f-six.vercel.app/auth/callback";
+    const envRedirect = (process.env.GOOGLE_ADS_REDIRECT_URI?.trim()) || CANONICAL_REDIRECT_URI;
     const hostRedirect = `${req.protocol}://${req.get("host")}/auth/callback`;
 
     const allowedRedirectUris = new Set(
@@ -843,11 +847,12 @@ app.get("/api/google-oauth/start", (req, res) => {
       envRedirect;
 
     const stateObj = {
-      nonce: Math.random().toString(36).substring(2),
+      nonce: randomUUID(),
       redirectUri,
       timestamp: Date.now(),
     };
     const state = Buffer.from(JSON.stringify(stateObj)).toString("base64");
+    res.cookie("gads_oauth_state", state, { httpOnly: true, secure: true, sameSite: "lax", maxAge: 10 * 60 * 1000, path: "/" });
 
     const params = new URLSearchParams({
       client_id: clientId,
@@ -871,7 +876,7 @@ app.get("/api/google-oauth/start", (req, res) => {
           appUrl: appUrlRedirect,
           envConfigured: envRedirect,
           hostUrl: hostRedirect,
-          customVercel: "https://3f-six.vercel.app/auth/callback",
+          customVercel: CANONICAL_REDIRECT_URI,
         },
       });
     }
@@ -926,7 +931,7 @@ app.post("/api/google-oauth/exchange-code", async (req, res) => {
     if (redirectUri) candidateUris.push(redirectUri.trim());
     if (process.env.APP_URL) candidateUris.push(`${process.env.APP_URL}/auth/callback`);
     if (process.env.GOOGLE_ADS_REDIRECT_URI) candidateUris.push(process.env.GOOGLE_ADS_REDIRECT_URI.trim());
-    candidateUris.push("https://3f-six.vercel.app/auth/callback");
+    candidateUris.push(CANONICAL_REDIRECT_URI);
     candidateUris.push(`${req.protocol}://${req.get("host")}/auth/callback`);
 
     // Remove duplicates
@@ -983,7 +988,7 @@ app.post("/api/google-oauth/exchange-code", async (req, res) => {
       console.warn("Could not fetch user profile info:", e);
     }
 
-    const sessionId = "gads_" + Math.random().toString(36).substring(2) + Date.now().toString(36);
+    const sessionId = "gads_" + randomUUID();
     gadsSessions.set(sessionId, {
       sessionId,
       accessToken: tokenData.access_token,
@@ -1065,7 +1070,7 @@ app.post("/api/google-oauth/set-token", async (req, res) => {
       }
     } catch {}
 
-    const sessionId = "gads_" + Math.random().toString(36).substring(2) + Date.now().toString(36);
+    const sessionId = "gads_" + randomUUID();
     gadsSessions.set(sessionId, {
       sessionId,
       accessToken: finalAccessToken,
@@ -1112,7 +1117,7 @@ const handleOAuthCallback = async (req: express.Request, res: express.Response) 
             <p style="color: #94a3b8; font-size: 0.875rem; margin-bottom: 1.5rem; line-height: 1.5;">${errMsg}</p>
             <script>
               if (window.opener && !window.opener.closed) {
-                window.opener.postMessage({ type: 'GOOGLE_ADS_AUTH_ERROR', error: ${JSON.stringify(errMsg)} }, '*');
+                window.opener.postMessage({ type: 'GOOGLE_ADS_AUTH_ERROR', error: ${JSON.stringify(errMsg)} }, window.location.origin);
                 setTimeout(() => window.close(), 4000);
               }
             </script>
@@ -1125,6 +1130,10 @@ const handleOAuthCallback = async (req: express.Request, res: express.Response) 
   if (!code) {
     return res.status(400).send("Falta el parámetro 'code' de autorización en la redirección de Google.");
   }
+  if (typeof req.query.state !== "string" || req.query.state !== req.cookies?.gads_oauth_state) {
+    return res.status(400).send("Estado OAuth inválido o expirado. Inicia la conexión nuevamente desde /oauth.");
+  }
+  res.clearCookie("gads_oauth_state", { path: "/" });
 
   const clientId = process.env.GOOGLE_ADS_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_ADS_CLIENT_SECRET;
@@ -1189,7 +1198,7 @@ const handleOAuthCallback = async (req: express.Request, res: express.Response) 
       console.warn("Could not fetch user profile from Google:", e);
     }
 
-    const sessionId = "gads_" + Math.random().toString(36).substring(2) + Date.now().toString(36);
+    const sessionId = "gads_" + randomUUID();
     gadsSessions.set(sessionId, {
       sessionId,
       accessToken: tokenData.access_token,
@@ -1237,7 +1246,7 @@ const handleOAuthCallback = async (req: express.Request, res: express.Response) 
             } catch(e) {}
 
             if (window.opener && !window.opener.closed) {
-              window.opener.postMessage(authPayload, '*');
+              window.opener.postMessage(authPayload, window.location.origin);
               let seconds = 3;
               const timer = setInterval(() => {
                 seconds--;
@@ -1249,7 +1258,7 @@ const handleOAuthCallback = async (req: express.Request, res: express.Response) 
                 }
               }, 1000);
             } else {
-              window.location.href = '/?auth=success&sessionId=${sessionId}';
+              window.location.href = '/oauth?auth=success';
             }
           </script>
         </body>
@@ -1267,7 +1276,7 @@ const handleOAuthCallback = async (req: express.Request, res: express.Response) 
             <p style="color: #94a3b8; font-size: 0.875rem; margin-bottom: 1.5rem; line-height: 1.5;">${err.message}</p>
             <script>
               if (window.opener && !window.opener.closed) {
-                window.opener.postMessage({ type: 'GOOGLE_ADS_AUTH_ERROR', error: ${JSON.stringify(err.message)} }, '*');
+                window.opener.postMessage({ type: 'GOOGLE_ADS_AUTH_ERROR', error: ${JSON.stringify(err.message)} }, window.location.origin);
               }
             </script>
           </div>
