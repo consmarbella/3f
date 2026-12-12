@@ -1,5 +1,5 @@
 import express from "express";
-import { randomUUID } from "node:crypto";
+import { randomUUID, randomBytes, hkdfSync, createCipheriv, createDecipheriv } from "node:crypto";
 import path from "path";
 import { fileURLToPath } from "url";
 import "dotenv/config";
@@ -54,29 +54,37 @@ interface GoogleAdsSession {
   };
 }
 
-const gadsSessions = new Map<string, GoogleAdsSession>();
-
+// Authenticated encrypted cookie, independent of a serverless instance.
+const SESSION_COOKIE = "gads_session_v2";
+const SESSION_TTL = 24 * 60 * 60 * 1000;
+function sessionKey(): Buffer {
+  const secret = process.env.GOOGLE_ADS_SESSION_SECRET || process.env.GOOGLE_ADS_CLIENT_SECRET;
+  if (!secret) throw new Error("Falta configuración de cifrado de sesión OAuth.");
+  return Buffer.from(hkdfSync("sha256", secret, "3clicads-oauth-v2", "session-cookie", 32));
+}
+function writeSessionCookie(res: express.Response, session: GoogleAdsSession) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", sessionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify({
+    ...session, sessionExpiresAt: Date.now() + SESSION_TTL
+  }), "utf8"), cipher.final()]);
+  const sealed = Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64url");
+  if (sealed.length > 3800) throw new Error("La sesión OAuth supera el tamaño de cookie permitido.");
+  res.cookie(SESSION_COOKIE, sealed, {
+    httpOnly: true, secure: true, sameSite: "lax", path: "/oauth", maxAge: SESSION_TTL
+  });
+}
 function getSessionFromRequest(req: express.Request): GoogleAdsSession | null {
-  const authHeader = req.headers.authorization;
-  let sessionId = "";
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    sessionId = authHeader.substring(7).trim();
-  }
-  if (!sessionId && req.headers["x-gads-session"]) {
-    sessionId = req.headers["x-gads-session"] as string;
-  }
-  if (!sessionId && req.cookies && req.cookies.gads_session) {
-    sessionId = req.cookies.gads_session;
-  }
-  if (!sessionId) return null;
-  const session = gadsSessions.get(sessionId) || null;
-  if (session && !isSessionScopeValid(session)) {
-    // Token viejo consintido sin scope adwords (el refresh nunca amplía scopes):
-    // se invalida para forzar reautorización OAuth completa.
-    gadsSessions.delete(sessionId);
-    return null;
-  }
-  return session;
+  const sealed = req.cookies?.[SESSION_COOKIE];
+  if (typeof sealed !== "string" || sealed.length > 3800) return null;
+  try {
+    const raw = Buffer.from(sealed, "base64url");
+    const decipher = createDecipheriv("aes-256-gcm", sessionKey(), raw.subarray(0,12));
+    decipher.setAuthTag(raw.subarray(12,28));
+    const session = JSON.parse(Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8"));
+    if (!session.sessionId || !session.accessToken || session.sessionExpiresAt < Date.now() || !isSessionScopeValid(session)) return null;
+    return session;
+  } catch { return null; }
 }
 
 // Google Ads API configuration
@@ -117,7 +125,7 @@ async function safeGoogleAdsJson(res: any): Promise<{ ok: boolean; status: numbe
   }
 }
 
-async function getValidAccessToken(session: GoogleAdsSession): Promise<string> {
+async function getValidAccessToken(session: GoogleAdsSession, res: express.Response): Promise<string> {
   // If token expires in less than 2 minutes and refresh_token exists, refresh it
   if (Date.now() > session.expiresAt - 120000 && session.refreshToken) {
     const clientId = process.env.GOOGLE_ADS_CLIENT_ID;
@@ -138,12 +146,14 @@ async function getValidAccessToken(session: GoogleAdsSession): Promise<string> {
           const data = await res.json();
           session.accessToken = data.access_token;
           session.expiresAt = Date.now() + (data.expires_in || 3600) * 1000;
+          writeSessionCookie(res, session);
         }
       } catch (err) {
         console.warn("Error refreshing Google Ads access token:", err);
       }
     }
   }
+  if (session.expiresAt <= Date.now()) throw new Error("La sesión de Google expiró; vuelve a conectar la cuenta.");
   return session.accessToken;
 }
 
@@ -989,7 +999,7 @@ app.post("/api/google-oauth/exchange-code", async (req, res) => {
     }
 
     const sessionId = "gads_" + randomUUID();
-    gadsSessions.set(sessionId, {
+    writeSessionCookie(res, {
       sessionId,
       accessToken: tokenData.access_token,
       refreshToken: tokenData.refresh_token,
@@ -998,13 +1008,6 @@ app.post("/api/google-oauth/exchange-code", async (req, res) => {
       userInfo: userInfo
         ? { email: userInfo.email, name: userInfo.name, picture: userInfo.picture }
         : undefined,
-    });
-
-    res.cookie("gads_session", sessionId, {
-      secure: true,
-      sameSite: "none",
-      httpOnly: true,
-      maxAge: 30 * 24 * 3600 * 1000,
     });
 
     return res.json({
@@ -1071,7 +1074,7 @@ app.post("/api/google-oauth/set-token", async (req, res) => {
     } catch {}
 
     const sessionId = "gads_" + randomUUID();
-    gadsSessions.set(sessionId, {
+    writeSessionCookie(res, {
       sessionId,
       accessToken: finalAccessToken,
       refreshToken: finalRefreshToken || undefined,
@@ -1080,13 +1083,6 @@ app.post("/api/google-oauth/set-token", async (req, res) => {
       userInfo: userInfo
         ? { email: userInfo.email, name: userInfo.name, picture: userInfo.picture }
         : undefined,
-    });
-
-    res.cookie("gads_session", sessionId, {
-      secure: true,
-      sameSite: "none",
-      httpOnly: true,
-      maxAge: 30 * 24 * 3600 * 1000,
     });
 
     return res.json({
@@ -1199,7 +1195,7 @@ const handleOAuthCallback = async (req: express.Request, res: express.Response) 
     }
 
     const sessionId = "gads_" + randomUUID();
-    gadsSessions.set(sessionId, {
+    writeSessionCookie(res, {
       sessionId,
       accessToken: tokenData.access_token,
       refreshToken: tokenData.refresh_token,
@@ -1208,13 +1204,6 @@ const handleOAuthCallback = async (req: express.Request, res: express.Response) 
       userInfo: userInfo
         ? { email: userInfo.email, name: userInfo.name, picture: userInfo.picture }
         : undefined,
-    });
-
-    res.cookie("gads_session", sessionId, {
-      secure: true,
-      sameSite: "none",
-      httpOnly: true,
-      maxAge: 30 * 24 * 3600 * 1000,
     });
 
     return res.send(`
@@ -1304,11 +1293,7 @@ app.get("/api/google-ads/session", (req, res) => {
 
 // Endpoint: Disconnect Google Ads session
 app.post("/api/google-ads/disconnect", (req, res) => {
-  const session = getSessionFromRequest(req);
-  if (session) {
-    gadsSessions.delete(session.sessionId);
-  }
-  res.clearCookie("gads_session");
+  res.clearCookie(SESSION_COOKIE, { path: "/oauth", secure: true, sameSite: "lax" });
   return res.json({ success: true, message: "Sesión de Google Ads desconectada con éxito." });
 });
 
@@ -1338,7 +1323,7 @@ app.get("/api/google-ads/accounts", async (req, res) => {
   }
 
   try {
-    const accessToken = await getValidAccessToken(session);
+    const accessToken = await getValidAccessToken(session, res);
     const headers: Record<string, string> = {
       Authorization: `Bearer ${accessToken}`,
       "developer-token": devToken,
@@ -1560,7 +1545,7 @@ app.post("/api/google-ads/publish", async (req, res) => {
       });
     }
 
-    const accessToken = await getValidAccessToken(session);
+    const accessToken = await getValidAccessToken(session, res);
     const headers: Record<string, string> = {
       Authorization: `Bearer ${accessToken}`,
       "developer-token": devToken,
