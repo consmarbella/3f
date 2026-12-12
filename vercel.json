@@ -2,7 +2,31 @@
   "version": 2,
   "rewrites": [
     {
+      "source": "/oauth/api/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/oauth/auth/callback",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/oauth/assets/(.*)",
+      "destination": "/assets/$1"
+    },
+    {
+      "source": "/oauth",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/oauth/(.*)",
+      "destination": "/index.html"
+    },
+    {
       "source": "/api/(.*)",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/auth/callback",
       "destination": "/api/index"
     },
     {
