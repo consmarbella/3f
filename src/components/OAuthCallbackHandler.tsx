@@ -28,7 +28,7 @@ export const OAuthCallbackHandler: React.FC<OAuthCallbackHandlerProps> = ({ onCo
                 type: "GOOGLE_ADS_AUTH_CODE",
                 code: extractedCode,
                 rawUrl: window.location.href,
-                redirectUri: `${window.location.origin}/auth/callback`,
+                redirectUri: `${window.location.origin}/oauth/auth/callback`,
               },
               "*"
             );
@@ -71,7 +71,7 @@ export const OAuthCallbackHandler: React.FC<OAuthCallbackHandlerProps> = ({ onCo
   };
 
   const handleReturnToApp = () => {
-    window.location.href = "/";
+    window.location.href = "/oauth";
   };
 
   return (
