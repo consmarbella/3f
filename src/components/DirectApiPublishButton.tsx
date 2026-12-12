@@ -14,7 +14,7 @@ export function DirectApiPublishButton({ campaignData }: DirectApiPublishButtonP
   useEffect(() => {
     const checkSession = async () => {
       try {
-        const res = await fetch("/api/google-ads/session");
+        const res = await fetch("/oauth/api/google-ads/session");
         if (res.ok) {
           const data = await res.json();
           setIsConnected(!!data.authenticated);
