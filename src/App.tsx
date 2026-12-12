@@ -68,7 +68,7 @@ export default function App() {
       let usedFallback = false;
 
       try {
-        const response = await fetch("/api/generate-campaign", {
+        const response = await fetch("/oauth/api/generate-campaign", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(inputBrief),
