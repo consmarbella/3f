@@ -21,6 +21,13 @@ import { resolveBillableUnitMicros } from "./src/utils/googleAdsManualSearchAdap
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Only pass a Google OAuth client ID to browser-visible authorization URLs.
+function getAdsClientId() {
+  return [process.env.GOOGLE_ADS_CLIENT_ID, process.env.GOOGLE_CLIENT_ID]
+    .map(value => value?.trim())
+    .find(value => value && /^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$/.test(value));
+}
+
 const app = express();
 const PORT = 3000;
 
@@ -167,7 +174,7 @@ async function safeGoogleAdsJson(res: any): Promise<{ ok: boolean; status: numbe
 async function getValidAccessToken(session: GoogleAdsSession): Promise<string> {
   // If token expires in less than 2 minutes and refresh_token exists, refresh it
   if (Date.now() > session.expiresAt - 120000 && session.refreshToken) {
-    const clientId = process.env.GOOGLE_ADS_CLIENT_ID;
+    const clientId = getAdsClientId();
     const clientSecret = process.env.GOOGLE_ADS_CLIENT_SECRET;
     if (clientId && clientSecret) {
       try {
@@ -812,7 +819,7 @@ app.post("/api/sanitize-payload", (req, res) => {
 
 // Endpoint to check backend environment variables status
 app.get("/api/google-ads/env-status", (req, res) => {
-  const clientId = process.env.GOOGLE_ADS_CLIENT_ID || "";
+  const clientId = getAdsClientId() || "";
   const clientSecret = process.env.GOOGLE_ADS_CLIENT_SECRET || "";
   const devToken = process.env.GOOGLE_ADS_DEVELOPER_TOKEN || "";
   const redirectUri = process.env.GOOGLE_ADS_REDIRECT_URI || "https://3f-six.vercel.app/auth/callback";
@@ -837,7 +844,7 @@ app.get("/api/google-ads/env-status", (req, res) => {
       },
       GOOGLE_ADS_CLIENT_SECRET: {
         configured: !!clientSecret,
-        preview: clientSecret ? `****${clientSecret.slice(-4)}` : "",
+        preview: "",
         required: true,
         label: "OAuth Client Secret (Google Cloud)",
         help: "Secreto de cliente Web de Google Cloud Console.",
@@ -851,14 +858,14 @@ app.get("/api/google-ads/env-status", (req, res) => {
       },
       GOOGLE_ADS_DEVELOPER_TOKEN: {
         configured: !!devToken,
-        preview: devToken ? `****${devToken.slice(-4)}` : "",
+        preview: "",
         required: true,
         label: "Developer Token (Google Ads MCC)",
         help: "Obligatorio para interactuar con la API de Google Ads y mutar presupuestos/campañas.",
       },
       GOOGLE_ADS_LOGIN_CUSTOMER_ID: {
         configured: !!loginCustomerId,
-        preview: loginCustomerId || "",
+        preview: "",
         required: false,
         label: "Login Customer ID (MCC opcional)",
         help: "ID de la cuenta administradora si operas como MCC.",
@@ -870,7 +877,7 @@ app.get("/api/google-ads/env-status", (req, res) => {
 // Endpoint: /api/google-oauth/start - Generates and returns/redirects to Google OAuth authorization URL
 app.get("/api/google-oauth/start", (req, res) => {
   try {
-    const clientId = process.env.GOOGLE_ADS_CLIENT_ID;
+    const clientId = getAdsClientId();
     if (!clientId) {
       return res.status(400).json({
         success: false,
@@ -962,7 +969,7 @@ app.post("/api/google-oauth/exchange-code", async (req, res) => {
     }
 
     const cleanCode = code.trim();
-    const clientId = process.env.GOOGLE_ADS_CLIENT_ID;
+    const clientId = getAdsClientId();
     const clientSecret = process.env.GOOGLE_ADS_CLIENT_SECRET;
 
     if (!clientId || !clientSecret) {
@@ -1076,7 +1083,7 @@ app.post("/api/google-oauth/set-token", async (req, res) => {
       });
     }
 
-    const clientId = process.env.GOOGLE_ADS_CLIENT_ID;
+    const clientId = getAdsClientId();
     const clientSecret = process.env.GOOGLE_ADS_CLIENT_SECRET;
 
     let finalAccessToken = (accessToken || "").trim();
@@ -1177,7 +1184,7 @@ const handleOAuthCallback = async (req: express.Request, res: express.Response) 
     return res.status(400).send("Falta el parámetro 'code' de autorización en la redirección de Google.");
   }
 
-  const clientId = process.env.GOOGLE_ADS_CLIENT_ID;
+  const clientId = getAdsClientId();
   const clientSecret = process.env.GOOGLE_ADS_CLIENT_SECRET;
 
   if (!clientId || !clientSecret) {
