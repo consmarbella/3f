@@ -84,7 +84,6 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
   const [isManualInput, setIsManualInput] = useState<boolean>(false);
   const [isLoadingAccounts, setIsLoadingAccounts] = useState<boolean>(false);
   const [accountsError, setAccountsError] = useState<string | null>(null);
-  const [missingDevToken, setMissingDevToken] = useState<boolean>(false);
 
   // Environment variables diagnostic state
   const [envStatus, setEnvStatus] = useState<EnvStatus | null>(null);
@@ -254,10 +253,6 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
           setSelectedCustomerId(data.accounts[0].customerId);
         }
       } else {
-        if (data.missingDeveloperToken) {
-          setMissingDevToken(true);
-          setIsManualInput(true);
-        }
         if (data.error) {
           setAccountsError(data.error);
         }
@@ -1036,14 +1031,6 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
                   </div>
                 ) : isManualInput || accounts.length === 0 ? (
                   <div className="space-y-3">
-                    {missingDevToken && (
-                      <div className="p-3 bg-amber-950/40 border border-amber-500/30 rounded-lg text-xs text-amber-200 flex items-start gap-2">
-                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                        <div>
-                          <strong>Falta GOOGLE_ADS_DEVELOPER_TOKEN en el backend:</strong> Google Ads requiere este token para listar automáticamente las cuentas de tu usuario. Mientras configuras la variable, puedes ingresar manualmente tu <strong>Customer ID</strong> a continuación.
-                        </div>
-                      </div>
-                    )}
 
                     <div>
                       <div className="flex items-center justify-between mb-1.5">
@@ -1233,7 +1220,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
                           <span>Google Ads exige Acceso Básico para cuentas de producción</span>
                         </div>
                         <p className="text-[11px] leading-relaxed text-amber-100/90">
-                          Tu Developer Token de Google Ads está en <strong>Modo de Prueba (Test Access)</strong>. Google restringe las llamadas de API directa en modo prueba a cuentas de prueba (MCC de prueba). Para tu cuenta real <strong className="text-white">444-752-9837</strong>, Google requiere solicitar "Basic Access" en el Centro de API.
+                          Google Ads indica que el proyecto de Google Cloud no tiene acceso a cuentas de producción. Verifica el nivel de acceso del proyecto asociado al cliente OAuth.
                         </p>
                         <div className="pt-2 border-t border-amber-500/30 flex flex-wrap items-center gap-2">
                           <button
@@ -1393,9 +1380,6 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
                         {envStatus.missingVariables.map((v) => (
                           <li key={v}>
                             <strong className="text-amber-400">{v}</strong>
-                            {v === "GOOGLE_ADS_DEVELOPER_TOKEN" && (
-                              <span className="text-slate-400 font-sans"> — Obtenlo en Google Ads Administrador (MCC) &gt; Herramientas &gt; Configuración &gt; Centro de API.</span>
-                            )}
                           </li>
                         ))}
                       </ul>

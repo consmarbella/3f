@@ -157,7 +157,7 @@ async function safeGoogleAdsJson(res: any): Promise<{ ok: boolean; status: numbe
         status: res.status,
         data: {
           error: {
-            message: `Google Ads API respondió con status ${res.status} (no JSON). Verifica que el Customer ID pertenezca a la cuenta autorizada y que el Developer Token esté activo.`,
+            message: `Google Ads API respondió con status ${res.status} (no JSON). Verifica que el Customer ID pertenezca a la cuenta autorizada y que el proyecto de Google Cloud tenga acceso a Google Ads.`,
           },
         },
       };
@@ -821,14 +821,12 @@ app.post("/api/sanitize-payload", (req, res) => {
 app.get("/api/google-ads/env-status", (req, res) => {
   const clientId = getAdsClientId() || "";
   const clientSecret = process.env.GOOGLE_ADS_CLIENT_SECRET || "";
-  const devToken = process.env.GOOGLE_ADS_DEVELOPER_TOKEN || "";
   const redirectUri = process.env.GOOGLE_ADS_REDIRECT_URI || "https://3f-six.vercel.app/auth/callback";
   const loginCustomerId = process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID || "";
 
   const missingVariables: string[] = [];
   if (!clientId) missingVariables.push("GOOGLE_ADS_CLIENT_ID");
   if (!clientSecret) missingVariables.push("GOOGLE_ADS_CLIENT_SECRET");
-  if (!devToken) missingVariables.push("GOOGLE_ADS_DEVELOPER_TOKEN");
 
   return res.json({
     success: true,
@@ -855,13 +853,6 @@ app.get("/api/google-ads/env-status", (req, res) => {
         required: true,
         label: "URI de Redirección Autorizada",
         help: "Debe estar registrada exactamente en Google Cloud Console.",
-      },
-      GOOGLE_ADS_DEVELOPER_TOKEN: {
-        configured: !!devToken,
-        preview: "",
-        required: true,
-        label: "Developer Token (Google Ads MCC)",
-        help: "Obligatorio para interactuar con la API de Google Ads y mutar presupuestos/campañas.",
       },
       GOOGLE_ADS_LOGIN_CUSTOMER_ID: {
         configured: !!loginCustomerId,
@@ -1372,25 +1363,11 @@ app.get("/api/google-ads/accounts", async (req, res) => {
     });
   }
 
-  const devToken = process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
-  if (!devToken) {
-    return res.json({
-      success: false,
-      authenticated: true,
-      user: session.userInfo,
-      missingDeveloperToken: true,
-      missingVars: ["GOOGLE_ADS_DEVELOPER_TOKEN"],
-      error:
-        "Falta la variable de entorno GOOGLE_ADS_DEVELOPER_TOKEN en el backend para consultar automáticamente las cuentas desde la API de Google Ads. Mientras tanto, puedes ingresar manualmente tu Customer ID para continuar.",
-      accounts: [],
-    });
-  }
 
   try {
     const accessToken = await getValidAccessToken(session);
     const headers: Record<string, string> = {
       Authorization: `Bearer ${accessToken}`,
-      "developer-token": devToken,
       "Content-Type": "application/json",
     };
 
@@ -1599,20 +1576,10 @@ app.post("/api/google-ads/publish", async (req, res) => {
       });
     }
 
-    const devToken = process.env.GOOGLE_ADS_DEVELOPER_TOKEN;
-    if (!devToken) {
-      return res.status(400).json({
-        success: false,
-        missingVars: ["GOOGLE_ADS_DEVELOPER_TOKEN"],
-        error:
-          "Falta la variable de entorno backend GOOGLE_ADS_DEVELOPER_TOKEN. Google Ads API exige un Developer Token válido para crear presupuestos y campañas reales.",
-      });
-    }
 
     const accessToken = await getValidAccessToken(session);
     const headers: Record<string, string> = {
       Authorization: `Bearer ${accessToken}`,
-      "developer-token": devToken,
       "Content-Type": "application/json",
     };
     if (process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID) {
