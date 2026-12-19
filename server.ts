@@ -26,6 +26,8 @@ const PORT = 3000;
 
 app.use(express.json({ limit: "10mb" }));
 app.use(cookieParser());
+import {protect} from './licenses.js';
+protect(app);
 
 // In-Memory store for active authenticated Google Ads OAuth sessions
 interface GoogleAdsSession {

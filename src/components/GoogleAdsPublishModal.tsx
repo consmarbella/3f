@@ -65,7 +65,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Redirect URI selection & 404 Rescue states
-  const [redirectOption, setRedirectOption] = useState<"app" | "vercel" | "custom">("app");
+  const [redirectOption, setRedirectOption] = useState<"app" | "vercel" | "custom">("vercel");
   const [customRedirectUri, setCustomRedirectUri] = useState<string>("");
   const [copiedUriToast, setCopiedUriToast] = useState<boolean>(false);
   const [manualExchangeInput, setManualExchangeInput] = useState<string>("");
@@ -123,6 +123,7 @@ export const GoogleAdsPublishModal: React.FC<GoogleAdsPublishModalProps> = ({
   // Listen for OAuth popup completion message or code return
   useEffect(() => {
     const handleMessage = async (event: MessageEvent) => {
+      if (![location.origin,"https://3f-six.vercel.app"].includes(event.origin)) return;
       if (event.data?.type === "GOOGLE_ADS_AUTH_SUCCESS") {
         if (event.data.sessionId) {
           try {

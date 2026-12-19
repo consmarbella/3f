@@ -5,6 +5,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    build: {assetsDir: 'oauth/assets'},
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {

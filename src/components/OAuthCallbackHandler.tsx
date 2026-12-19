@@ -30,7 +30,7 @@ export const OAuthCallbackHandler: React.FC<OAuthCallbackHandlerProps> = ({ onCo
                 rawUrl: window.location.href,
                 redirectUri: `${window.location.origin}/auth/callback`,
               },
-              "*"
+              "https://www.3clicads.com"
             );
             setNotifiedOpener(true);
 
